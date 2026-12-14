@@ -1,0 +1,9 @@
+{
+  "goal": "cost",
+  "products": [
+    {"name": "Смесь А", "cost": 4, "minimum": 0, "maximum": null, "min_share": 0, "nutrients": {"Белок, г": 6, "Клетчатка, г": 1}},
+    {"name": "Смесь Б", "cost": 3, "minimum": 0, "maximum": null, "min_share": 0, "nutrients": {"Белок, г": 2, "Клетчатка, г": 3}},
+    {"name": "Смесь В", "cost": 6, "minimum": 0, "maximum": null, "min_share": 0, "nutrients": {"Белок, г": 4, "Клетчатка, г": 4}}
+  ],
+  "limits": {"Белок, г": {"minimum": 14, "maximum": null}, "Клетчатка, г": {"minimum": 5, "maximum": null}}
+}
