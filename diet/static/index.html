@@ -1,26 +1,70 @@
 <!doctype html>
 <html lang="ru">
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Рацион · Калькулятор</title>
-<link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
-<header><div class="bar"><strong><i aria-hidden="true">◧</i> Рацион</strong><span>Калькулятор рациона</span></div></header>
-<main>
-<div class="intro"><h1>Расчёт рациона</h1><div><a href="#geometry" id="toGraph">К графику ↓</a><button id="open">Открыть файл</button> <button id="save">Сохранить</button><input id="file" type="file" accept=".json" hidden></div></div>
-<div class="layout"><section class="editor">
-<div class="settings"><label>Задача<select id="example"><option value="lunch" selected>Обед</option><option value="store">Обед по ценам ВкусВилла</option><option value="protein">Мясо и яйца</option><option value="feed">Корма</option><option value="cereals">Смесь хлопьев</option><option value="custom">Своя задача</option></select></label>
-<label>Минимизировать<select id="goal"><option value="cost">Стоимость, ₽</option><option value="sugar">Сахар, г</option></select></label></div>
-<p id="storeSource" hidden>Цены и КБЖУ из онлайн-каталога на 05.12.2026. Стоимость рассчитана по съеденной части упаковки. <a href="/store.csv" download>Исходные данные и ссылки (CSV)</a></p>
-<form id="form">
-<h2>Продукты</h2><p id="basis"></p><div class="scroll" id="products"></div>
-<div class="add"><select id="catalog" aria-label="Продукт из справочника"></select><button type="button" id="addProduct">+ Добавить продукт</button></div>
-<h2>Нормы веществ</h2><div class="scroll" id="limits"></div>
-<div class="add"><select id="nutrient" aria-label="Вещество из справочника"></select><button type="button" id="addLimit">+ Добавить вещество</button></div>
-<div class="actions"><button class="primary" id="submit">Рассчитать <span>→</span></button><span role="status" id="status"></span></div>
-</form>
-<section id="geometry" hidden>
-<h2>Допустимые рационы</h2>
-<div id="axes"><label>Ось X <select id="axisX"></select></label><label>Ось Y <select id="axisY"></select></label></div>
-<label id="priceControl" hidden><span id="parameter"></span> <input id="price" type="range" min="0" max="8" step="0.1"> <output id="priceValue" for="price"></output></label>
-<figure><canvas id="graph" role="img"></canvas><figcaption id="legend"></figcaption></figure>
-</section></section><aside><h2>Результат</h2><div id="result" aria-live="polite"></div></aside></div>
-</main></html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Задача о диете</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Задача о диете</h1>
+    <div class="controls">
+      <label>Задача
+        <select id="example">
+          <option value="feed">Корма</option>
+          <option value="cereals">Смесь хлопьев</option>
+          <option value="custom">Своя задача</option>
+        </select>
+      </label>
+      <label>Минимизировать
+        <select id="goal">
+          <option value="cost">Стоимость, ₽</option>
+          <option value="sugar">Сахар, г</option>
+        </select>
+      </label>
+      <button type="button" id="open">Открыть JSON</button>
+      <button type="button" id="save">Сохранить JSON</button>
+      <input type="file" id="file" accept=".json" hidden>
+    </div>
+    <p id="cerealsNote" hidden>Витамины и железо указаны в процентах от дневной нормы.
+      На унцию хлопьев приходится полстакана молока.</p>
+
+    <form id="form">
+      <h2>Продукты</h2>
+      <p>Цена, сахар и состав указаны на единицу продукта. Пустой максимум — без ограничения.</p>
+      <div id="products"></div>
+      <div class="controls">
+        <button type="button" id="addProduct">Добавить продукт</button>
+      </div>
+
+      <h2>Нормы веществ</h2>
+      <div id="limits"></div>
+      <div class="controls">
+        <button type="button" id="addLimit">Добавить вещество</button>
+      </div>
+
+      <div class="actions">
+        <button class="primary">Рассчитать</button>
+        <span id="status" role="status"></span>
+      </div>
+    </form>
+
+    <section id="result" aria-live="polite" hidden></section>
+    <section id="geometry" hidden>
+      <h2>График допустимых рационов</h2>
+      <div id="axes" hidden>
+        <div class="controls">
+          <label>Ось X <select id="axisX"></select></label>
+          <label>Ось Y <select id="axisY"></select></label>
+        </div>
+      </div>
+      <figure>
+        <canvas id="graph" role="img"></canvas>
+        <figcaption id="legend"></figcaption>
+      </figure>
+    </section>
+  </main>
+</body>
+</html>

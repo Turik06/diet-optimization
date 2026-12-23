@@ -1,36 +1,7 @@
-from dataclasses import dataclass
 from fractions import Fraction
 
+from .geometry import minimize_2d
 from .simplex import Infeasible, minimize
-
-
-@dataclass(frozen=True)
-class Product:
-    name: str
-    cost: float  # Коэффициент цели на одну единицу продукта.
-    nutrients: dict[str, float]
-    minimum: float = 0
-    maximum: float | None = None
-    min_share: float = 0
-
-
-@dataclass(frozen=True)
-class Limit:
-    minimum: float = 0
-    maximum: float | None = None
-
-
-@dataclass(frozen=True)
-class Problem:
-    products: tuple[Product, ...]
-    limits: dict[str, Limit]
-
-
-@dataclass(frozen=True)
-class Result:
-    amounts: dict[str, Fraction]
-    objective: Fraction
-    totals: dict[str, Fraction]
 
 
 def number(value):
@@ -45,9 +16,14 @@ def number(value):
     return value
 
 
-def linear_model(problem: Problem):
-    products = problem.products
-    names = [p.name for p in products]
+def linear_model(problem):
+    # Переводим состав продуктов и нормы в линейные неравенства
+    products = problem["products"]
+    limits = problem["limits"]
+    if any(not isinstance(p, dict) or p.keys() - {"name", "cost", "nutrients", "minimum", "maximum", "min_share"}
+           for p in products):
+        raise ValueError("Проверьте формат продуктов")
+    names = [p["name"] for p in products]
     if not names or len(set(names)) != len(names) or any(not n.strip() for n in names):
         raise ValueError("Нужны продукты с уникальными непустыми названиями")
     constraints = []
@@ -62,37 +38,46 @@ def linear_model(problem: Problem):
         if low:
             constraints.append(([-c for c in row], -low))
 
-    costs = [number(p.cost) for p in products]
+    costs = [number(p["cost"]) for p in products]
     for i, p in enumerate(products):
-        if p.nutrients.keys() != problem.limits.keys():
-            raise ValueError(f"Проверьте список веществ для продукта {p.name}")
+        if p["nutrients"].keys() != limits.keys():
+            raise ValueError(f"Проверьте список веществ для продукта {names[i]}")
         unit = [0] * len(products)
         unit[i] = 1
-        bounds(unit, p.minimum, p.maximum)
-        share = number(p.min_share)
+        bounds(unit, p.get("minimum", 0), p.get("maximum"))
+        share = number(p.get("min_share", 0))
         if share > 1:
             raise ValueError("Доля продукта должна быть в интервале [0, 1]")
         if share:
             constraints.append(([share - u for u in unit], 0))
 
     composition = {}
-    for name, limit in problem.limits.items():
+    for name, limit in limits.items():
+        if not isinstance(limit, dict) or limit.keys() - {"minimum", "maximum"}:
+            raise ValueError("Проверьте формат норм веществ")
         if not name.strip():
             raise ValueError("Название вещества должно быть непустым")
-        row = [number(p.nutrients[name]) for p in products]
+        row = [number(p["nutrients"][name]) for p in products]
         composition[name] = row
-        bounds(row, limit.minimum, limit.maximum)
+        bounds(row, limit.get("minimum", 0), limit.get("maximum"))
 
     return costs, constraints, composition
 
 
-def solve(problem: Problem) -> Result:
+def solve(problem):
+    # Для двух продуктов используем графический метод а для остальных симплекс
     costs, constraints, composition = linear_model(problem)
-    names = [product.name for product in problem.products]
-    quantities = minimize(costs, constraints)
+    names = [product["name"] for product in problem["products"]]
+    if len(names) == 2:
+        quantities = list(map(float, minimize_2d(costs, constraints)))
+    else:
+        quantities = minimize(costs, constraints).tolist()
 
     def total(row):
         return sum(c * x for c, x in zip(row, quantities))
 
-    return Result(dict(zip(names, quantities)), total(costs),
-                  {name: total(row) for name, row in composition.items()})
+    return {
+        "amounts": dict(zip(names, quantities)),
+        "objective": total(costs),
+        "totals": {name: total(row) for name, row in composition.items()},
+    }

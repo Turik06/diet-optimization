@@ -1,83 +1,111 @@
 import {drawGraph} from "./graph.js";
 
 const $ = id => document.getElementById(id);
-const format = x => x.toLocaleString("ru-RU", {maximumFractionDigits: 4});
-const rubles = value => value.toLocaleString("ru-RU", {style: "currency", currency: "RUB"});
-const empty = () => ({products: [], limits: {}});
-let cases, catalog, last, revision = 0;
+const form = $("form");
+const status = $("status");
+const format = value => value.toLocaleString("ru-RU", {maximumFractionDigits: 4});
+const rangeText = ([low, high]) => high === null ? "от " + format(low) : format(low) + "–" + format(high);
+let cases, last, plot, revision = 0;
 
 function el(tag, text) {
   const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
+  if (text !== undefined) node.textContent = text;
   return node;
 }
 
-function table(parent, headings, rows) {
+function table(headings, rows) {
   const t = el("table");
   const head = t.createTHead().insertRow();
-  headings.forEach(title => head.append(el("th", title)));
+  for (const heading of headings) {
+    const th = el("th", heading);
+    th.scope = "col";
+    head.append(th);
+  }
   const body = t.createTBody();
   for (const values of rows) {
     const row = body.insertRow();
-    values.forEach(value => row.insertCell().append(value));
+    for (const value of values) row.insertCell().append(value);
   }
-  parent.replaceChildren(t);
+  const container = el("div");
+  container.className = "table-scroll";
+  container.append(t);
+  return container;
 }
 
-function field(value, label, numeric = true, optional = false) {
+function field(value, label, {type = "number", optional = false, max} = {}) {
   const input = el("input");
-  input.type = numeric ? "number" : "text";
+  input.type = type;
   input.value = value ?? "";
   input.required = !optional;
-  if (numeric) { input.min = 0; input.step = "any"; }
+  if (type === "number") {
+    input.min = 0;
+    input.step = "any";
+    if (max !== undefined) input.max = max;
+  }
   if (optional) input.placeholder = "∞";
   input.setAttribute("aria-label", label);
   return input;
 }
 
 function remove(label) {
-  const b = el("button", "×");
-  b.type = "button";
-  b.setAttribute("aria-label", label);
-  return b;
+  const button = el("button", "Удалить");
+  button.type = "button";
+  button.setAttribute("aria-label", label);
+  return button;
 }
 
-function dirty() {
-  revision++;
-  $("geometry").hidden = true;
-  $("status").textContent = "Данные изменены. Нажмите «Рассчитать».";
+function goalHeading() {
+  return $("goal").value === "cost" ? "Цена, ₽" : "Сахар, г";
 }
 
 function render(model) {
   const names = Object.keys(model.limits);
-  const price = $("goal").value === "cost" ? "Цена, ₽" : "Сахар, г";
-  const headers = ["Продукт", price, "Мин.", "Макс.", "Доля, %", ...names, ""];
-  table($("products"), headers, model.products.map(p => [
-    field(p.name, "Название продукта", false), field(p.cost, price),
-    field(p.minimum, "Минимум продукта"), field(p.maximum, "Максимум продукта", true, true),
-    field(p.min_share * 100, "Минимальная доля, %"),
-    ...names.map(n => field(p.nutrients[n], n)), remove("Удалить продукт")
-  ]));
-  table($("limits"), ["Вещество", "Минимум", "Максимум", ""],
-    names.map(n => [field(n, "Название вещества", false), field(model.limits[n].minimum, "Минимум вещества"),
-      field(model.limits[n].maximum, "Максимум вещества", true, true), remove("Удалить вещество")]));
-  $("basis").textContent = "Цена или сахар и состав указаны на единицу продукта. Пустой максимум — без ограничения.";
+  const goal = goalHeading();
+  $("products").replaceChildren(table(["Продукт", goal, "Мин.", "Макс.", "Мин. доля, %", ...names, ""],
+    model.products.map(p => [
+      field(p.name, "Название продукта", {type: "text"}),
+      field(p.cost, goal),
+      field(p.minimum, "Минимум продукта"),
+      field(p.maximum, "Максимум продукта", {optional: true}),
+      field(p.min_share === null ? null : p.min_share * 100, "Минимальная доля, %", {max: 100}),
+      ...names.map(name => field(p.nutrients[name], name)),
+      remove("Удалить продукт")
+    ])));
+  $("limits").replaceChildren(table(["Вещество", "Минимум", "Максимум", ""],
+    Object.entries(model.limits).map(([name, limit]) => [
+      field(name, "Название вещества", {type: "text"}),
+      field(limit.minimum, "Минимум вещества"),
+      field(limit.maximum, "Максимум вещества", {optional: true}),
+      remove("Удалить вещество")
+    ])));
 }
 
 function read() {
-  const values = id => [...$(id).querySelectorAll("tbody tr")].map(row =>
-    [...row.querySelectorAll("input")].map(i => i.type === "text" ? i.value.trim() :
-      i.value === "" ? null : i.valueAsNumber));
-  const limits = values("limits");
+    // Собираем условия задачи из полей формы
+  const rows = id => Array.from($(id).querySelectorAll("tbody tr"), row =>
+    Array.from(row.querySelectorAll("input"), input => input.type === "text"
+      ? input.value.trim() : input.value === "" ? null : input.valueAsNumber));
+  const limits = rows("limits");
   const names = limits.map(row => row[0]);
   if (new Set(names).size !== names.length) throw Error("Названия веществ должны различаться.");
   return {
     limits: Object.fromEntries(limits.map(([name, minimum, maximum]) => [name, {minimum, maximum}])),
-    products: values("products").map(([name, cost, minimum, maximum, percent, ...composition]) => ({
-      name, cost, minimum, maximum, min_share: percent / 100,
+    products: rows("products").map(([name, cost, minimum, maximum, percent, ...composition]) => ({
+      name, cost, minimum, maximum, min_share: percent === null ? null : percent / 100,
       nutrients: Object.fromEntries(names.map((n, i) => [n, composition[i]]))
     }))
   };
+}
+
+function hideResult() {
+  revision++;
+  $("result").hidden = true;
+  $("geometry").hidden = true;
+}
+
+function edited() {
+  hideResult();
+  status.textContent = "Нажмите «Рассчитать», чтобы обновить результат.";
 }
 
 function edit(change) {
@@ -85,244 +113,232 @@ function edit(change) {
     const model = read();
     change(model);
     render(model);
-    dirty();
-  } catch (e) { $("status").textContent = e.message; }
+    edited();
+  } catch (error) {
+    status.textContent = error.message;
+  }
 }
 
-function result(data, model, previous) {
+function showResult(data, model) {
+    // Показываем найденный рацион и сравниваем с прошлым расчётом
   const box = $("result");
-  box.replaceChildren();
   const sugar = $("goal").value === "sugar";
-  const label = el("p", sugar ? "Минимум сахара" : "Минимальная стоимость");
-  label.className = "summary";
-  const objective = value => sugar ? format(value) + " г" : rubles(value);
-  const metric = el("div", objective(data.objective));
-  metric.className = "metric";
-  box.append(label, metric);
-  const section = (title, headings, rows) => {
-    const container = el("div");
-    container.className = "scroll";
-    box.append(el("h3", title), container);
-    table(container, headings, rows);
-  };
+  const objective = value => sugar ? format(value) + " г" :
+    value.toLocaleString("ru-RU", {style: "currency", currency: "RUB"});
+  const title = sugar ? "Минимум сахара" : "Минимальная стоимость";
+  box.replaceChildren(el("h2", "Результат"), el("p", title + " — " + objective(data.objective)));
+  if (last) box.append(el("p", "Предыдущий расчёт — " + objective(last.objective)));
+
+  const current = new Map(Object.entries(data.amounts));
+  const previous = new Map(Object.entries(last?.amounts ?? {}));
+  const names = new Set([...current.keys(), ...previous.keys()]);
   const rows = [];
-  const prices = new Map(model.products.map(p => [p.name, p.cost]));
-  const names = new Set([...prices.keys(), ...Object.keys(previous?.amounts ?? {})]);
   for (const name of names) {
-    const grams = name.endsWith(", 100 г");
-    const quantity = n => grams ? format(n * 100) + " г" : format(n);
-    const amount = data.amounts[name] ?? 0;
-    if (names.size > 15 && !amount && !previous?.amounts[name]) continue;
-    const row = [grams ? name.slice(0, -7) : name];
-    if (previous) row.push(quantity(previous.amounts[name] ?? 0));
-    row.push(quantity(amount));
-    if (!sugar) row.push(rubles(amount * (prices.get(name) ?? 0)));
-    rows.push(row);
+    const amount = current.get(name) ?? 0;
+    const before = previous.get(name) ?? 0;
+    rows.push(last ? [name, format(before), format(amount)] : [name, format(amount)]);
   }
-  if (previous) box.append(el("small", "Предыдущий расчёт: " + objective(previous.objective)));
-  const headers = previous ? ["Продукт", "Было", "Стало"] : ["Продукт", "Количество"];
-  if (!sugar) headers.push("Стоимость");
-  section("Состав рациона", headers, rows);
-  section("Питательные вещества", ["Вещество", "Границы", "Итого"],
-    Object.entries(data.totals).map(([name, total]) => {
-      const l = model.limits[name];
-      return [name, format(l.minimum) + " … " + (l.maximum === null ? "∞" : format(l.maximum)), format(total)];
-    }));
+  box.append(table(last ? ["Продукт", "Было", "Стало"] : ["Продукт", "Количество"], rows));
+
+  if ($("example").value === "cereals" && [...current.keys()].every(name => name.endsWith(", унц."))) {
+    const ounces = [...current.values()].reduce((sum, amount) => sum + amount, 0);
+    box.append(el("p", "Хлопья — " + format(ounces) + " унц. Молоко — " + format(ounces / 2) + " ст."));
+  }
+
+  const totals = Object.entries(data.totals);
+  if (totals.length) {
+    const rows = totals.map(([name, total]) => {
+      const {minimum, maximum} = model.limits[name];
+      return [name, format(minimum), maximum === null ? "∞" : format(maximum), format(total)];
+    });
+    box.append(el("h3", "Питательные вещества"), table(["Вещество", "Минимум", "Максимум", "Итого"], rows));
+  }
+  box.hidden = false;
 }
 
-let plot, preferredAxes, lastInput;
-function showDiagram(data, model) {
-  plot = data.diagram;
+function showDiagram(diagram, model) {
+  plot = diagram;
   $("geometry").hidden = false;
-  const names = model.products.map(p => p.name);
-  preferredAxes = plot.axes;
-  plot.names = plot.axes;
-  $("axes").hidden = names.length < 3;
-  for (const [i, id] of ["axisX", "axisY"].entries()) {
-    if (names.length < 3) break;
-    $(id).replaceChildren(...names.map(name => new Option(name, name)));
-    $(id).value = plot.axes[i];
-    $(id).onchange = () => {
-      const next = [...plot.axes];
-      if ($(id).value === next[1-i]) next[1-i] = next[i];
-      next[i] = $(id).value;
-      preferredAxes = next;
-      calculate(true);
-    };
-  }
-  const single = names.length === 1;
-  const index = names.indexOf(plot.axes.at(-1));
-  const product = model.products[index];
-  const sugar = $("goal").value === "sugar";
-  const unit = sugar ? "г сахара" : "₽";
-  const rangeText = ([low, high]) => high === null ? "от " + format(low) : format(low) + "–" + format(high);
-  let caption;
-  if (single) {
-    caption = "Допустимое количество: " + rangeText(plot.interval) + ". Точка — выбранный рацион.";
-    if (product.cost === 0) caption += " Весь допустимый интервал оптимален.";
-  } else {
-    caption = names.length > 2 ? "Показан срез: количества остальных продуктов зафиксированы в оптимальном рационе. " : "";
-    caption += "Заливка — допустимые сочетания. Точка — решение симплекс-метода.";
-    if (plot.axes.every(n => model.products[names.indexOf(n)].cost === 0))
-      caption += " Все показанные сочетания оптимальны.";
-    else if (plot.best.length > 1) caption += " Выделенный отрезок — равноценные решения.";
-    const scope = names.length > 2 ? "в этом срезе" : "для всего рациона";
-    caption += " Интервал оптимальности " + scope + " по " + (sugar ? "сахару" : "цене") +
-      " второго продукта: " + rangeText(plot.second_cost_range) + " " + unit + " за единицу.";
-  }
-  $("legend").textContent = caption;
-  $("graph").setAttribute("aria-label", plot.axes.map((n,i) => n + ": " + format(plot.point[i])).join(", ") + ". " + caption);
-  drawGraph($("graph"), plot, plot.axes);
-  const slider = $("price");
-  $("priceControl").hidden = false;
-  $("parameter").textContent = (sugar ? "Сахар" : "Цена") + " за единицу · " + product.name + " (" + unit + ")";
-  if (slider.dataset.product !== product.name || Number(slider.max) < product.cost) {
-    slider.max = Math.max(8, Math.ceil(product.cost * 2));
-    slider.dataset.product = product.name;
-  }
-  slider.step = Number.isInteger(product.cost * 10) ? "0.1" : "any";
-  slider.value = product.cost;
-  $("priceValue").value = format(product.cost);
-  slider.oninput = () => {
-    $("priceValue").value = format(Number(slider.value));
-    $("products").querySelectorAll("tbody tr")[index].querySelectorAll("input")[1].value = slider.value;
-    calculate();
-  };
-}
-new ResizeObserver(() => {
-  if (plot && !$("geometry").hidden) drawGraph($("graph"), plot, plot.names);
-}).observe($("graph"));
-
-async function calculate(axesOnly = false) {
-  if (!$("form").reportValidity()) return;
-  const current = ++revision;
-  try {
-    const model = read();
-    const input = JSON.stringify(model);
-    const axes = preferredAxes?.length === 2 && preferredAxes.every(n => model.products.some(p => p.name === n))
-      ? preferredAxes : undefined;
-    $("status").textContent = "Расчёт…";
-    const response = await fetch("/solve", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({...model, axes})});
-    const data = await response.json();
-    if (current !== revision) return;
-    if (!response.ok) throw Error(data.error);
-    if (!axesOnly || input !== lastInput) result(data, model, last);
-    lastInput = input;
-    showDiagram(data, model);
-    last = data;
-    $("status").textContent = "";
-  } catch (e) {
-    if (current === revision) {
-      $("status").textContent = e.message;
-      $("geometry").hidden = true;
-      $("result").textContent = "Расчёт не выполнен.";
+  const slice = model.products.length > 2;
+  $("axes").hidden = !slice;
+  if (slice) {
+    for (const [i, select] of [$("axisX"), $("axisY")].entries()) {
+      select.replaceChildren(...model.products.map(p => new Option(p.name, p.name)));
+      select.value = diagram.axes[i];
+      select.onchange = () => {
+        const axes = [...plot.axes];
+        if (axes[1 - i] === select.value) axes[1 - i] = axes[i];
+        axes[i] = select.value;
+        calculate({axes});
+      };
     }
   }
+
+  let caption;
+  if (diagram.interval) {
+    caption = "Допустимое количество — " + rangeText(diagram.interval) + ".";
+  } else {
+    const shape = diagram.has_area ? "Заливка" : "Отрезок";
+    caption = diagram.region.length > 1 ? shape + " — допустимые сочетания." : "Допустим только отмеченный рацион.";
+    if (slice) caption += " Количества остальных продуктов зафиксированы.";
+    if (diagram.has_area && diagram.best.length === diagram.region.length)
+      caption += " Вся показанная область оптимальна.";
+    else if (diagram.best.length > 1) caption += " Жирная линия — равноценные рационы.";
+    const sugar = $("goal").value === "sugar";
+    const parameter = sugar ? "Сахар, г" : "Цена, ₽";
+    caption += " Диапазон оптимальности" + (slice ? " в этом срезе" : "") + " для «" +
+      diagram.axes[1] + "» — " + rangeText(diagram.second_cost_range) + " (" + parameter + ").";
+  }
+  caption += " Точка — выбранный рацион.";
+  $("legend").textContent = caption;
+  $("graph").setAttribute("aria-label", diagram.axes.map((name, i) =>
+    name + ": " + format(diagram.point[i])).join(", ") + ". " + caption);
+  drawGraph($("graph"), diagram);
 }
 
-function reset(model, goal) {
-  $("storeSource").hidden = true;
-  revision++;
-  $("geometry").hidden = true;
+new ResizeObserver(() => {
+  if (plot && !$("geometry").hidden) drawGraph($("graph"), plot);
+}).observe($("graph"));
+
+async function requestSolution(model) {
+  const response = await fetch("/solve", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(model)
+  });
+  const data = await response.json();
+  if (!response.ok && response.status !== 422) throw Error(data.error);
+  return data;
+}
+
+async function readFile(file) {
+  const model = JSON.parse(await file.text());
+  if (!["cost", "sugar"].includes(model?.goal) || !Array.isArray(model.products) ||
+      !model.limits || typeof model.limits !== "object" || Array.isArray(model.limits) ||
+      Object.values(model.limits).some(limit => !limit || typeof limit !== "object" || Array.isArray(limit))) {
+    throw Error("Проверьте структуру файла.");
+  }
+  const products = model.products.map(p => ({minimum: 0, maximum: null, min_share: 0, ...p}));
+  const limits = Object.fromEntries(Object.entries(model.limits).map(([name, limit]) =>
+    [name, {minimum: 0, maximum: null, ...limit}]));
+  return {products, limits, goal: model.goal};
+}
+
+async function calculate({axes, file} = {}) {
+  if (!file && !form.reportValidity()) return;
+  const current = ++revision;
+  try {
+    const model = file ? await readFile(file) : read();
+    if (current !== revision) return;
+    const selected = file ? null : axes ?? plot?.axes;
+    if (selected?.length === 2 && selected.every(name => model.products.some(p => p.name === name))) {
+      model.axes = selected;
+    }
+    status.textContent = "Идёт расчёт…";
+    const data = await requestSolution(model);
+    if (current !== revision) return;
+    if (file) reset(model, "custom");
+    if (data.error) {
+      hideResult();
+      status.textContent = data.error;
+      return;
+    }
+    if (!axes) {
+      showResult(data, model);
+      last = data;
+    }
+    showDiagram(data.diagram, model);
+    status.textContent = "";
+  } catch (error) {
+    if (current !== revision) return;
+    if (!file) hideResult();
+    status.textContent = file ? "Не удалось открыть задачу из JSON. " + error.message : error.message;
+  }
+}
+
+function reset(model, key) {
+  hideResult();
   last = null;
-  preferredAxes = undefined;
-  delete $("price").dataset.product;
-  $("goal").value = goal;
+  plot = null;
+  $("example").value = key;
+  $("goal").value = model.goal ?? (key === "cereals" ? "sugar" : "cost");
+  $("cerealsNote").hidden = key !== "cereals";
   render(model);
-  $("result").textContent = "Здесь появится рассчитанный рацион.";
-  $("status").textContent = "";
+  status.textContent = "";
 }
 
 function choose() {
   const key = $("example").value;
-  reset(cases[key] ?? empty(), key === "cereals" ? "sugar" : "cost");
-  $("storeSource").hidden = key !== "store";
+  reset(cases[key] ?? {products: [], limits: {}}, key);
   if (key !== "custom") calculate();
 }
 
-$("form").onsubmit = e => { e.preventDefault(); calculate(); };
-$("form").oninput = e => { if (e.target.matches("input")) dirty(); };
+form.onsubmit = event => {
+  event.preventDefault();
+  calculate();
+};
+form.oninput = edited;
 $("example").onchange = choose;
-$("goal").onchange = () => edit(model => {
+$("goal").onchange = () => {
   last = null;
-  $("result").textContent = "Введите коэффициенты новой цели и повторите расчёт.";
-  model.products.forEach(p => { p.cost = null; });
-});
+  $("products").querySelector("th:nth-child(2)").textContent = goalHeading();
+  for (const input of $("products").querySelectorAll("td:nth-child(2) input")) {
+    input.value = "";
+    input.setAttribute("aria-label", goalHeading());
+  }
+  edited();
+  status.textContent = "Заполните столбец «" + goalHeading() + "» и нажмите «Рассчитать».";
+};
 $("addProduct").onclick = () => edit(model => {
-  const p = catalog.find(p => p.name === $("catalog").value);
-  model.products.push({name:p?.name ?? "", cost:p && p.goal === $("goal").value ? p.cost : null,
-    minimum:0, maximum:null, min_share:0,
-    nutrients:Object.fromEntries(Object.keys(model.limits).map(n => [n, p?.nutrients[n] ?? null]))});
-});
-$("addLimit").onclick = () => edit(model => {
-  const name = $("nutrient").value;
-  if (Object.hasOwn(model.limits, name)) throw Error("Такое вещество уже добавлено.");
-  model.limits[name] = {minimum:0, maximum:null};
-  model.products.forEach(p => {
-    p.nutrients[name] = catalog.find(c => c.name === p.name)?.nutrients[name] ?? null;
+  model.products.push({
+    name: "", cost: null, minimum: 0, maximum: null, min_share: 0,
+    nutrients: Object.fromEntries(Object.keys(model.limits).map(name => [name, null]))
   });
 });
-for (const id of ["products", "limits"]) {
-  $(id).onclick = e => {
-    if (!e.target.matches("button")) return;
-    const index = e.target.closest("tr").sectionRowIndex;
-    edit(model => {
-      if (id === "products") model.products.splice(index, 1);
-      else delete model.limits[Object.keys(model.limits)[index]];
-    });
-  };
-}
+$("addLimit").onclick = () => edit(model => {
+  if (Object.hasOwn(model.limits, "")) throw Error("Укажите название добавленного вещества.");
+  model.limits[""] = {minimum: 0, maximum: null};
+  for (const p of model.products) p.nutrients[""] = null;
+});
+$("products").onclick = event => {
+  if (!event.target.matches("button")) return;
+  const index = event.target.closest("tr").sectionRowIndex;
+  edit(model => model.products.splice(index, 1));
+};
+$("limits").onclick = event => {
+  if (!event.target.matches("button")) return;
+  const name = event.target.closest("tr").querySelector("input").value.trim();
+  edit(model => delete model.limits[name]);
+};
 
 $("save").onclick = () => {
-  if (!$("form").reportValidity()) return;
+  if (!form.reportValidity()) return;
   try {
-    const file = new Blob([JSON.stringify({goal:$("goal").value, ...read()}, null, 2)], {type:"application/json"});
-    const a = el("a");
-    a.href = URL.createObjectURL(file);
-    a.download = "Рацион.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  } catch (e) { $("status").textContent = e.message; }
+    const model = {goal: $("goal").value, ...read()};
+    const file = new Blob([JSON.stringify(model, null, 2)], {type: "application/json"});
+    const link = el("a");
+    link.href = URL.createObjectURL(file);
+    link.download = "Рацион.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (error) {
+    status.textContent = error.message;
+  }
 };
 $("open").onclick = () => $("file").click();
-$("file").onchange = async e => {
-  try {
-    const file = e.target.files[0];
-    if (!file) return;
-    const model = JSON.parse(await file.text());
-    if (!["cost","sugar"].includes(model.goal) || !Array.isArray(model.products) ||
-        !model.limits || typeof model.limits !== "object" || Array.isArray(model.limits) ||
-        Object.values(model.limits).some(l => !l || typeof l !== "object") ||
-        model.products.some(p => !p || typeof p.name !== "string" || !p.nutrients))
-      throw Error();
-    reset(model, model.goal);
-    $("example").value = "custom";
-    calculate();
-  } catch { $("status").textContent = "Не удалось прочитать задачу из JSON."; }
-  e.target.value = "";
+$("file").onchange = event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (file) calculate({file});
 };
 
 try {
-  cases = await (await fetch("/examples")).json();
+  const response = await fetch("/examples");
+  if (!response.ok) throw Error();
+  cases = await response.json();
   for (const p of cases.feed.products) p.name += ", кг";
   for (const p of cases.cereals.products) p.name += ", унц.";
-  const nutrients = ["Энергия, ккал", "Белок, г", "Жиры, г", "Углеводы, г", "Клетчатка, г"];
-  const foods = (await (await fetch("/foods.json")).json()).map(([name, cost, ...values]) => ({
-    name: name + ", 100 г", cost, goal: "cost", minimum: 0, maximum: null, min_share: 0,
-    nutrients: Object.fromEntries(nutrients.map((n, i) => [n, values[i]]))
-  }));
-  cases.lunch = {
-    products: foods.filter(p => /^(Куриная|Рис|Чечевица|Брокколи)/.test(p.name))
-      .map(p => ({...p, maximum: 2})),
-    limits: Object.fromEntries(nutrients.map((n, i) =>
-      [n, {minimum: [450, 25, 0, 0, 8][i], maximum: i === 0 ? 650 : null}]))
-  };
-  catalog = Object.entries(cases).filter(([key]) => key !== "lunch").flatMap(([key, model]) =>
-    model.products.map(p => ({...p, goal:key === "cereals" ? "sugar" : "cost"})));
-  catalog.push(...foods);
-  $("catalog").add(new Option("Свой продукт", ""));
-  catalog.forEach(p => $("catalog").add(new Option(p.name, p.name)));
-  $("nutrient").add(new Option("Своё вещество", ""));
-  new Set(catalog.flatMap(p => Object.keys(p.nutrients))).forEach(n => $("nutrient").add(new Option(n, n)));
   choose();
-} catch { $("status").textContent = "Не удалось загрузить примеры."; }
+} catch {
+  status.textContent = "Не удалось загрузить примеры.";
+}

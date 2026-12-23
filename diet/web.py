@@ -2,30 +2,29 @@
 
 import argparse
 import json
-from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import Infeasible, Limit, Problem, Product, solve
-from .examples import cereals, feed, protein, store_lunch
+from . import Infeasible, solve
+from .examples import cereals, feed
 from .geometry import diagram
 
-STATIC = Path(__file__).with_name("static")
-FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-         "/style.css": ("style.css", "text/css"),
-         "/graph.js": ("graph.js", "text/javascript"),
-         "/foods.json": ("foods.json", "application/json")}
+ROOT = Path(__file__).parent
+FILES = {
+    "/": ("static/index.html", "text/html"),
+    "/app.js": ("static/app.js", "text/javascript"),
+    "/style.css": ("static/style.css", "text/css"),
+    "/graph.js": ("static/graph.js", "text/javascript"),
+}
 
 
 def calculate(data):
-    products = tuple(Product(**p) for p in data["products"])
-    limits = {name: Limit(**value) for name, value in data["limits"].items()}
-    problem = Problem(products, limits)
-    result = solve(problem)
-    return {"objective": float(result.objective),
-            "diagram": diagram(problem, result, data.get("axes")),
-            "amounts": {k: float(v) for k, v in result.amounts.items()},
-            "totals": {k: float(v) for k, v in result.totals.items()}}
+    # Собираем результат и данные для графика в ответ для сайта
+    result = solve(data)
+    return {"objective": float(result["objective"]),
+            "diagram": diagram(data, result, data.get("axes")),
+            "amounts": {k: float(v) for k, v in result["amounts"].items()},
+            "totals": {k: float(v) for k, v in result["totals"].items()}}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -41,13 +40,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/examples":
-            cases = {"protein": protein(2), "feed": feed(), "cereals": cereals(), "store": store_lunch()}
-            self.json({key: asdict(problem) for key, problem in cases.items()})
-        elif self.path == "/store.csv":
-            self.send((Path(__file__).with_name("data") / "store.csv").read_bytes(), "text/csv")
+            self.json({"feed": feed(), "cereals": cereals()})
         elif self.path in FILES:
             name, mime = FILES[self.path]
-            self.send((STATIC / name).read_bytes(), mime)
+            self.send((ROOT / name).read_bytes(), mime)
         else:
             self.send_error(404)
 
